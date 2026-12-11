@@ -46,3 +46,18 @@ func TestHandleLegacyPlayerActions(t *testing.T) {
 		}
 	}
 }
+
+// TestHandleBuildDeniedPlayerAction covers the standalone PlayerAction a client
+// sends when adventure rules refuse a block press. It is informational only:
+// the matching abort travels in PlayerAuthInput, so the session must neither
+// act on it nor treat it as an unknown action and close the connection.
+func TestHandleBuildDeniedPlayerAction(t *testing.T) {
+	// The embedded nil Controllable panics if the handler calls any method.
+	controllable := &legacyPlayerActionControllable{}
+	if err := handlePlayerAction(protocol.PlayerActionBuildDenied, 3, protocol.BlockPos{4, 5, 6}, selfEntityRuntimeID, &Session{}, controllable); err != nil {
+		t.Fatalf("build denied action returned error: %v", err)
+	}
+	if controllable.action != "" {
+		t.Fatalf("build denied action called %q, want no call", controllable.action)
+	}
+}

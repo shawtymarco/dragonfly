@@ -59,6 +59,9 @@ func handlePlayerAction(action int32, face int32, pos protocol.BlockPos, entityR
 		s.swingingArm.Store(true)
 		defer s.swingingArm.Store(false)
 		c.FinishBreaking()
+	case protocol.PlayerActionBuildDenied:
+		// Clients report a block press refused by adventure rules. The abort
+		// for that press travels in PlayerAuthInput, so nothing is left to do.
 	case protocol.PlayerActionCrackBreak:
 		// Don't do anything for this action. It is no longer used. Block
 		// cracking is done fully server-side.
