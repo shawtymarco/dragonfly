@@ -98,7 +98,7 @@ func (s *Session) ViewEntity(e world.Entity) {
 	var actualSession *Session
 	var actualPlayer bool
 	if controllable {
-		actualSession, actualPlayer = sessions.Lookup(c.UUID())
+		actualSession, actualPlayer = s.list().lookup(c.UUID())
 		if actualPlayer && actualSession.ent != e.H() {
 			return
 		}
@@ -1526,7 +1526,7 @@ func (s *Session) ViewEmote(player world.Entity, emote uuid.UUID) {
 // ViewSkin ...
 func (s *Session) ViewSkin(e world.Entity) {
 	if v, ok := e.(Controllable); ok {
-		current, registered := sessions.Lookup(v.UUID())
+		current, registered := s.list().lookup(v.UUID())
 		skin := skinToProtocol(v.Skin())
 		s.entityMutex.Lock()
 		defer s.entityMutex.Unlock()

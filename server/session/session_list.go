@@ -12,14 +12,23 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-var sessions = new(sessionList)
+// defaultSessions is the fallback session list used when a Session is created
+// without an explicit Config.List.
+var defaultSessions = NewList()
 
-type sessionList struct {
+// List tracks active sessions that share a player list and entity lookup table.
+// A zero List is ready for use and must not be copied after first use.
+type List struct {
 	mu sync.Mutex
 	s  []*Session
 }
 
-func (l *sessionList) Add(s *Session) {
+// NewList returns a new empty List.
+func NewList() *List {
+	return new(List)
+}
+
+func (l *List) add(s *Session) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -34,7 +43,7 @@ func (l *sessionList) Add(s *Session) {
 	l.s = append(l.s, s)
 }
 
-func (l *sessionList) Remove(s *Session, entity world.Entity) {
+func (l *List) remove(s *Session, entity world.Entity) {
 	l.mu.Lock()
 	removedFrom := slices.Clone(l.s)
 	for _, other := range l.s {
@@ -53,7 +62,7 @@ func (l *sessionList) Remove(s *Session, entity world.Entity) {
 	}
 }
 
-func (l *sessionList) Lookup(id uuid.UUID) (*Session, bool) {
+func (l *List) lookup(id uuid.UUID) (*Session, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -67,7 +76,7 @@ func (l *sessionList) Lookup(id uuid.UUID) (*Session, bool) {
 	return nil, false
 }
 
-func (l *sessionList) sendSessionTo(s, to *Session) {
+func (l *List) sendSessionTo(s, to *Session) {
 	if s != to && s.ent.UUID() == to.ent.UUID() {
 		// Never replace a connection's own actor with its overlapping session.
 		return
@@ -108,7 +117,7 @@ func (l *sessionList) sendSessionTo(s, to *Session) {
 	})
 }
 
-func (l *sessionList) unsendSessionFrom(s, from *Session) {
+func (l *List) unsendSessionFrom(s, from *Session) {
 	from.entityMutex.Lock()
 	defer from.entityMutex.Unlock()
 	if from.listedPlayers[s.ent.UUID()] != s.ent {

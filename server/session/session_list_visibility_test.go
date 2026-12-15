@@ -25,7 +25,7 @@ func TestPlayerListUsesSubjectPlayFabIdentity(t *testing.T) {
 	t.Cleanup(func() { _ = subject.ent.Close(); _ = viewer.ent.Close() })
 	subject.conn = &playerListIdentityConn{identity: login.IdentityData{PlayFabID: "subject-playfab"}}
 	viewer.conn = &playerListIdentityConn{identity: login.IdentityData{PlayFabID: "viewer-playfab"}}
-	list := new(sessionList)
+	list := NewList()
 	list.sendSessionTo(subject, viewer)
 	packets := drainVisibilityPackets(viewer)
 	if len(packets) != 1 {
@@ -53,23 +53,23 @@ func playerListTestSession(id uuid.UUID) *Session {
 }
 
 func TestPlayerListLateRemovalPreservesReplacement(t *testing.T) {
-	list := new(sessionList)
+	list := NewList()
 	observer := playerListTestSession(uuid.New())
 	old := playerListTestSession(uuid.New())
 	replacement := playerListTestSession(old.ent.UUID())
 	for _, s := range []*Session{observer, old, replacement} {
 		t.Cleanup(func() { _ = s.ent.Close() })
 	}
-	list.Add(observer)
-	list.Add(old)
+	list.add(observer)
+	list.add(old)
 	oldID := observer.entityRuntimeIDs[old.ent]
 	observer.shownEntities[old.ent] = struct{}{}
 	drainVisibilityPackets(observer)
 
 	// A backend return may register its new session after the old session left
 	// Server's online map but before that session finishes world/list cleanup.
-	list.Add(replacement)
-	if current, ok := list.Lookup(old.ent.UUID()); !ok || current != replacement {
+	list.add(replacement)
+	if current, ok := list.lookup(old.ent.UUID()); !ok || current != replacement {
 		t.Error("UUID lookup still selects the departing session")
 	}
 	listed := map[uuid.UUID]int64{old.ent.UUID(): int64(oldID)}
@@ -100,12 +100,12 @@ func TestPlayerListLateRemovalPreservesReplacement(t *testing.T) {
 			t.Error("overlapping login replaced the controlling connection's own identity")
 		}
 	}
-	list.Remove(old, nil)
+	list.remove(old, nil)
 	apply(drainVisibilityPackets(observer))
 	if got := listed[replacement.ent.UUID()]; got != int64(newID) || newID == 0 {
 		t.Errorf("late cleanup erased replacement identity: got %d, want %d", got, newID)
 	}
-	list.Remove(replacement, nil)
+	list.remove(replacement, nil)
 	apply(drainVisibilityPackets(observer))
 	if _, present := listed[replacement.ent.UUID()]; present {
 		t.Error("final departure retained the replacement identity")
@@ -119,13 +119,13 @@ func TestRegisteredPlayerRespawnReassertsIdentity(t *testing.T) {
 		observer, _ := visibilitySession(tx, t)
 		observer.chunkLoader.Load(tx, 32)
 		defer observer.chunkLoader.Close(tx)
-		sessions.Add(observer)
-		defer sessions.Remove(observer, nil)
+		defaultSessions.add(observer)
+		defer defaultSessions.remove(observer, nil)
 		old := playerListTestSession(uuid.New())
 		replacement := playerListTestSession(old.ent.UUID())
-		sessions.Add(old)
-		defer sessions.Remove(old, nil)
-		defer sessions.Remove(replacement, nil)
+		defaultSessions.add(old)
+		defer defaultSessions.remove(old, nil)
+		defer defaultSessions.remove(replacement, nil)
 		drainVisibilityPackets(observer)
 		subject := tx.AddEntity(old.ent).(*visibilityActor)
 		assertRegisteredSpawn(t, drainVisibilityPackets(observer), subject.UUID())
@@ -144,7 +144,7 @@ func TestRegisteredPlayerRespawnReassertsIdentity(t *testing.T) {
 		observer.StartShowingEntity(subject)
 		assertRegisteredSpawn(t, drainVisibilityPackets(observer), subject.UUID())
 
-		sessions.Add(replacement)
+		defaultSessions.add(replacement)
 		drainVisibilityPackets(observer)
 		observer.ViewEntity(subject)
 		observer.ViewSkin(subject)
@@ -153,7 +153,7 @@ func TestRegisteredPlayerRespawnReassertsIdentity(t *testing.T) {
 		}
 		current := tx.AddEntity(replacement.ent).(*visibilityActor)
 		assertRegisteredSpawn(t, drainVisibilityPackets(observer), current.UUID())
-		sessions.Remove(old, nil)
+		defaultSessions.remove(old, nil)
 		_ = tx.RemoveEntity(subject).Close()
 		if got := drainVisibilityPackets(observer); len(got) != 0 {
 			t.Fatal("late world/list teardown removed the replacement")
@@ -216,13 +216,13 @@ func TestPlayerReplacementDuringSpawnPreparation(t *testing.T) {
 		observer, _ := visibilitySession(tx, t)
 		observer.chunkLoader.Load(tx, 32)
 		defer observer.chunkLoader.Close(tx)
-		sessions.Add(observer)
-		defer sessions.Remove(observer, nil)
+		defaultSessions.add(observer)
+		defer defaultSessions.remove(observer, nil)
 		old := playerListTestSession(uuid.New())
 		replacement := playerListTestSession(old.ent.UUID())
-		sessions.Add(old)
-		defer sessions.Remove(old, nil)
-		defer sessions.Remove(replacement, nil)
+		defaultSessions.add(old)
+		defer defaultSessions.remove(old, nil)
+		defer defaultSessions.remove(replacement, nil)
 		defer replacement.ent.Close()
 		subject := tx.AddEntity(old.ent).(*visibilityActor)
 		observer.HideEntity(subject)
@@ -230,8 +230,8 @@ func TestPlayerReplacementDuringSpawnPreparation(t *testing.T) {
 		prepared, replaced := make(chan struct{}), make(chan struct{})
 		go func() {
 			<-prepared
-			sessions.Add(replacement)
-			sessions.Remove(old, nil)
+			defaultSessions.add(replacement)
+			defaultSessions.remove(old, nil)
 			close(replaced)
 		}()
 		observer.ViewEntity(preparingVisibilityActor{visibilityActor: subject, prepare: func() {
@@ -266,12 +266,12 @@ func TestRegisteredPlayerSpawnSendsCurrentSkin(t *testing.T) {
 		observer, _ := visibilitySession(tx, t)
 		observer.chunkLoader.Load(tx, 32)
 		defer observer.chunkLoader.Close(tx)
-		sessions.Add(observer)
-		defer sessions.Remove(observer, nil)
+		defaultSessions.add(observer)
+		defer defaultSessions.remove(observer, nil)
 		joined := playerListTestSession(uuid.New())
 		joined.joinSkin.FullID = "join-skin"
-		sessions.Add(joined)
-		defer sessions.Remove(joined, nil)
+		defaultSessions.add(joined)
+		defer defaultSessions.remove(joined, nil)
 		subject := tx.AddEntity(joined.ent).(*visibilityActor)
 		current := skin.New(64, 64)
 		current.FullID = "current-skin"

@@ -1282,6 +1282,8 @@ func (w *World) close() {
 	w.closeAcceptingEntityTasks.Store(true)
 	w.scheduleMu.Unlock()
 	<-w.exec(func(tx *Tx) {
+		w.removeDepartedLoaders(tx)
+
 		// Let user code run anything that needs to be finished before closing.
 		w.Handler().HandleClose(tx)
 		tx.runDeferred()
@@ -1352,6 +1354,25 @@ func (w *World) addViewer(tx *Tx, c *Column, loader *Loader) {
 	}
 }
 
+// removeLoader removes a Loader from all chunks it is viewing.
+func (w *World) removeLoader(tx *Tx, loader *Loader) {
+	for pos := range w.chunks {
+		w.removeViewer(tx, pos, loader)
+	}
+}
+
+// removeDepartedLoaders removes all Loaders that changed to another World after
+// this World started closing, when their removal could no longer be scheduled.
+func (w *World) removeDepartedLoaders(tx *Tx) {
+	for pos, c := range w.chunks {
+		for _, l := range slices.Clone(c.loaders) {
+			if l.World() != w {
+				w.removeViewer(tx, pos, l)
+			}
+		}
+	}
+}
+
 // removeViewer removes a viewer from a chunk position. All entities will be
 // hidden from the viewer and no more calls will be made when events in the
 // chunk happen.
@@ -1367,9 +1388,10 @@ func (w *World) removeViewer(tx *Tx, pos ChunkPos, loader *Loader) {
 	if i == -1 {
 		return
 	}
-	// ChangeWorld queues removal on the source owner. The loader may already
-	// be closed (or viewing another world) when this runs, so use the viewer
-	// registered with this column instead of the loader's mutable viewer.
+	// ChangeWorld removes the loader on the source World through World.Do. The
+	// loader may already be closed (or viewing another world) when this runs,
+	// so use the viewer registered with this column instead of the loader's
+	// mutable viewer.
 	viewer := c.viewers[i]
 	c.viewers = slices.Delete(c.viewers, i, i+1)
 	c.loaders = slices.Delete(c.loaders, i, i+1)
