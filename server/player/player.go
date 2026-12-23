@@ -113,6 +113,8 @@ type playerData struct {
 
 	breakCounter uint32
 
+	blockReach float64
+
 	hunger *hungerManager
 
 	once sync.Once
@@ -2036,7 +2038,7 @@ func (p *Player) UsingItem() bool {
 // chargeable items and consumables.
 // UseItemOnBlock does nothing if the block at the cube.Pos passed is of the type block.Air.
 func (p *Player) UseItemOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3) bool {
-	if _, ok := p.tx.Block(pos).(block.Air); ok || !p.canReach(pos.Vec3Centre()) {
+	if _, ok := p.tx.Block(pos).(block.Air); ok || !p.canReachBlock(pos) {
 		// The client used its item on a block that does not exist server-side or one it couldn't reach. Stop trying
 		// to use the item immediately.
 		p.resendNearbyBlocks(pos, face)
@@ -2311,7 +2313,7 @@ func handleAttackKnockBack(h Handler, ctx *Context, e world.Entity, force, heigh
 // player might be breaking before this method is called.
 func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	p.AbortBreaking()
-	if _, air := p.tx.Block(pos).(block.Air); air || !p.canReach(pos.Vec3Centre()) {
+	if _, air := p.tx.Block(pos).(block.Air); air || !p.canReachBlock(pos) {
 		// The block was either out of range or air, so it can't be broken by the player.
 		return
 	}
@@ -2454,7 +2456,7 @@ func (p *Player) PlaceBlock(pos cube.Pos, b world.Block, ctx *item.UseContext) {
 // placeBlock makes the player place the block passed at the position passed, granted it is within the range
 // of the player. A bool is returned indicating if a block was placed successfully.
 func (p *Player) placeBlock(pos cube.Pos, b world.Block, ignoreBBox bool) bool {
-	if !p.canReach(pos.Vec3Centre()) || !p.GameMode().AllowsEditing() {
+	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() {
 		p.resendNearbyBlocks(pos, cube.Faces()...)
 		return false
 	}
@@ -2564,7 +2566,7 @@ func (p *Player) BreakBlock(pos cube.Pos) {
 		// Don't do anything if the position broken is already air.
 		return
 	}
-	if !p.canReach(pos.Vec3Centre()) || !p.GameMode().AllowsEditing() {
+	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() {
 		p.resendNearbyBlocks(pos)
 		return
 	}
@@ -3850,6 +3852,36 @@ func (p *Player) canReach(pos mgl64.Vec3) bool {
 	dist := entity.EyePosition(p).Sub(pos).Len()
 	return !p.Dead() && p.GameMode().AllowsInteraction() &&
 		(dist <= 8.0 || (dist <= 14.0 && p.GameMode().CreativeInventory()))
+}
+
+// SetBlockReach extends how far the player can click, place and break blocks,
+// measured from the eyes to the closest point of the block. It never shortens
+// the default range, and 0 or less restores it. The reach stays with the player
+// across worlds until it disconnects and does not affect entities.
+func (p *Player) SetBlockReach(distance float64) {
+	p.blockReach = max(distance, 0)
+}
+
+// BlockReach returns the reach set using SetBlockReach, or 0 if the player has
+// the default range.
+func (p *Player) BlockReach() float64 {
+	return p.blockReach
+}
+
+// canReachBlock checks if a player can reach the block at a position with its
+// current range or the extended one set using SetBlockReach.
+func (p *Player) canReachBlock(pos cube.Pos) bool {
+	if p.canReach(pos.Vec3Centre()) {
+		return true
+	}
+	if p.blockReach == 0 || p.Dead() || !p.GameMode().AllowsInteraction() {
+		return false
+	}
+	eye, closest := entity.EyePosition(p), pos.Vec3()
+	for i := range closest {
+		closest[i] = min(max(eye[i], closest[i]), closest[i]+1)
+	}
+	return eye.Sub(closest).Len() <= p.blockReach
 }
 
 // Disconnect closes the player and removes it from the world.
