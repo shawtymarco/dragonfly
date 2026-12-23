@@ -244,7 +244,8 @@ func (storage *PalettedStorage) compact() {
 }
 
 // remapPalettedStorage creates a network-only copy with mapped and deduplicated
-// palette entries. The live world storage is never modified.
+// palette entries. The live world storage is never modified. The copy may share its
+// indices with that storage and must not be modified either.
 func remapPalettedStorage(storage *PalettedStorage, mapper BlockRuntimeIDMapper) *PalettedStorage {
 	if storage == nil || mapper == nil {
 		return storage
@@ -266,6 +267,11 @@ func remapPalettedStorage(storage *PalettedStorage, mapper BlockRuntimeIDMapper)
 		conversion[index] = mappedIndex
 	}
 	size := paletteSizeFor(len(values))
+	if len(values) == storage.palette.Len() && size == storage.palette.size {
+		// No two values were merged, so every index kept its place. The copy is
+		// only read, so it shares the indices instead of rewriting all 4096.
+		return newPalettedStorage(storage.indices, newPalette(size, values))
+	}
 	mappedStorage := newPalettedStorage(make([]uint32, size.uint32s()), newPalette(size, values))
 	if size == 0 {
 		return mappedStorage

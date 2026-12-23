@@ -66,6 +66,30 @@ func TestRemapPalettedStorageDeduplicatesAndRepackages(t *testing.T) {
 	}
 }
 
+func TestRemapPalettedStorageSharesIndicesUnlessValuesMerge(t *testing.T) {
+	for _, count := range []uint32{2, 3, 5, 9, 17, 100} {
+		original := emptyStorage(0)
+		distinct, merging := testRuntimeIDMapper{}, testRuntimeIDMapper{}
+		for value := uint32(0); value < count; value++ {
+			original.Set(byte(value>>4), byte(value&15), 3, value)
+			distinct[value], merging[value] = 1000-value, 1000-value/2
+		}
+		for name, mapper := range map[string]testRuntimeIDMapper{"distinct": distinct, "merging": merging} {
+			mapped := remapPalettedStorage(original, mapper)
+			for i := 0; i < 4096; i++ {
+				x, y, z := byte(i>>8), byte(i>>4&15), byte(i&15)
+				if got, want := mapped.At(x, y, z), mapper[original.At(x, y, z)]; got != want {
+					t.Fatalf("%d %s values: got %d at %d %d %d, want %d", count, name, got, x, y, z, want)
+				}
+			}
+			shared := len(mapped.indices) != 0 && &mapped.indices[0] == &original.indices[0]
+			if want := name == "distinct"; shared != want {
+				t.Errorf("%d %s values: indices shared = %v, want %v", count, name, shared, want)
+			}
+		}
+	}
+}
+
 func TestMappedEncodingRunsBeforeCacheHash(t *testing.T) {
 	registry := mappingTestBlockRegistry{}
 	column := New(registry, cube.Range{0, 15})
